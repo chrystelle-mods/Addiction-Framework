@@ -128,9 +128,21 @@ namespace AddictionFramework
         auto*      spell = entry.spell;
         const bool has   = player->HasSpell(spell);
 
+        // All Add/RemoveSpell go through the task queue: the active-effect mutation (and the HUD
+        // onEffectRemoved/onEffectAdded it dispatches) then lands at the engine's main-thread task
+        // point, not inside AF's inline frame hook or on whatever thread a Papyrus/event caller used.
+        auto* task = SKSE::GetTaskInterface();
+        if (!task) {
+            return;  // no safe point to defer to — leave bookkeeping untouched so the next tick retries
+        }
+
         if (!a_active) {
-            if (has) {
-                player->RemoveSpell(spell);
+            if (entry.applied || has) {
+                task->AddTask([player, spell] {
+                    if (player->HasSpell(spell)) {
+                        player->RemoveSpell(spell);
+                    }
+                });
             }
             entry.applied      = false;
             entry.appliedLevel = -1.0f;
@@ -149,21 +161,27 @@ namespace AddictionFramework
             return;
         }
 
+        // Stamp the current scaled magnitudes onto the shared spell data + refresh the visible carrier's
+        // description. Editing the source only takes on the next add, which is why a magnitude change
+        // needs a remove + re-add for these constant-effect PVM abilities.
         const std::size_t used = std::min<std::size_t>(entry.effects.size(), spell->effects.size());
         for (std::size_t i = 0; i < used; ++i) {
             if (spell->effects[i]) {
                 spell->effects[i]->effectItem.magnitude = entry.effects[i].max * (a_level / 100.0f);
             }
         }
-        // Refresh the single visible carrier's description with the current numbers (blank[0]).
         if (used > 0 && spell->effects[0] && spell->effects[0]->baseEffect) {
             const std::string desc = ComposeDescription(entry.effects, entry.detrimental, a_level);
             spell->effects[0]->baseEffect->magicItemDescription = desc.c_str();
         }
-        if (has) {
-            player->RemoveSpell(spell);
-        }
-        player->AddSpell(spell);
+
+        // One coalesced remove+re-add per spell per tick (each spell's ApplyEffect runs once per tick).
+        task->AddTask([player, spell] {
+            if (player->HasSpell(spell)) {
+                player->RemoveSpell(spell);
+            }
+            player->AddSpell(spell);
+        });
         entry.applied      = true;
         entry.appliedLevel = a_level;
     }

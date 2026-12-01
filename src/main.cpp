@@ -73,7 +73,6 @@ extern "C" DLLEXPORT constinit auto SKSEPlugin_Version = []() {
     SKSE::PluginVersionData v;
     v.PluginVersion(REL::Version("0.1.0.0"sv));
     v.PluginName("AddictionFramework");
-    v.AuthorName("Lacey");
     v.UsesAddressLibrary();  // one DLL across SE / AE / VR
     v.UsesNoStructs();
     return v;
